@@ -24,13 +24,50 @@ function ProjectArt({project,large=false}:{project:Project;large?:boolean}){
 }
 function CaseStudy({project,onClose}:{project:Project|null;onClose:()=>void}){
  const dialog=useRef<HTMLDialogElement>(null);
- useEffect(()=>{if(!project)return;const d=dialog.current!;d.showModal();const prev=document.body.style.overflow;document.body.style.overflow='hidden';d.scrollTop=0;return()=>{d.close();document.body.style.overflow=prev;};},[project]);
+ const scrollPosRef=useRef(0);
+ useEffect(()=>{
+   if(!project)return;
+   scrollPosRef.current = window.scrollY;
+   const d=dialog.current!;
+   d.showModal();
+   const prev=document.body.style.overflow;
+   document.body.style.overflow='hidden';
+   d.scrollTop=0;
+   try {
+     history.pushState({ caseStudy: project.id }, '', `#project-${project.id}`);
+   } catch {}
+   return()=>{
+     d.close();
+     document.body.style.overflow=prev;
+     window.scrollTo(0, scrollPosRef.current);
+   };
+ },[project]);
+
+ useEffect(()=>{
+   if(!project) return;
+   const onPopState = () => {
+     onClose();
+   };
+   window.addEventListener('popstate', onPopState);
+   return () => window.removeEventListener('popstate', onPopState);
+ },[project, onClose]);
+
  if(!project)return null;
  return <dialog ref={dialog} className="case-dialog" data-lenis-prevent="true" aria-labelledby="case-title" onCancel={onClose} onClick={e=>{if(e.target===dialog.current)onClose()}}><article><div className="case-top"><span className="eyebrow">SELECTED WORK / {project.year}</span><button className="circle-button" onClick={onClose} aria-label="Close case study"><X size={22}/></button></div><div className="case-heading"><span className="eyebrow">{project.category}</span><h2 id="case-title">{project.title}</h2><p>{project.subtitle}</p></div><ProjectArt project={project} large/><div className="case-body"><div className="case-role"><span className="eyebrow">MY ROLE</span><p>{project.role}</p></div><p className="case-intro">{project.intro}</p>{project.points.map((p,i)=><section className="case-point" key={p.title}><span className="eyebrow">0{i+1}</span><div><h3>{p.title}</h3><p>{p.text}</p></div></section>)}{project.id==='fit'&&<div className="case-spreads"><figure><img src="/assets/fithappns-plan.webp" alt="Minimum-action plan with three action levels and if–then plans"/><figcaption>Make the next action specific.</figcaption></figure><figure><img src="/assets/fithappns-restart.webp" alt="Restart rule explaining how to continue after a missed day"/><figcaption>Make returning feel possible.</figcaption></figure></div>}{project.id==='dubai'&&<img className="case-spread" src="/assets/dubai-spread.webp" alt="Actual Team India Properties editorial page"/>}{project.links.length>0&&<div className="case-links">{project.links.map(l=><a className="pill-button" href={l.url} key={l.url} target="_blank" rel="noreferrer">{l.label}<ArrowUpRight size={16}/></a>)}</div>}{project.note&&<p className="evidence-note">{project.note}</p>}<button className="text-link" onClick={onClose}>Back to the portfolio <ArrowRight size={18}/></button></div></article></dialog>
 }
 function Keyboard(){
  const [active,setActive]=useState(3);const section=useRef<HTMLElement>(null);
- useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.altKey||e.ctrlKey||e.metaKey||(e.target as HTMLElement)?.closest('input,textarea,dialog,[contenteditable=true]')||document.querySelector('dialog[open], [aria-modal=true]'))return;const b=section.current?.getBoundingClientRect();if(!b||b.top>innerHeight*.8||b.bottom<0)return;const n=tools.findIndex(t=>t.key===e.key.toLowerCase());if(n>=0){e.preventDefault();setActive(n)}};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[]);
+ const detailRef=useRef<HTMLDivElement>(null);
+ function selectTool(index: number, isDirectTap?: boolean){
+   setActive(index);
+   if (isDirectTap && typeof window !== 'undefined' && window.innerWidth <= 760 && detailRef.current) {
+     const rect = detailRef.current.getBoundingClientRect();
+     if (rect.bottom > window.innerHeight || rect.top < 60) {
+       detailRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+     }
+   }
+ }
+ useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.altKey||e.ctrlKey||e.metaKey||(e.target as HTMLElement)?.closest('input,textarea,dialog,[contenteditable=true]')||document.querySelector('dialog[open], [aria-modal=true]'))return;const b=section.current?.getBoundingClientRect();if(!b||b.top>innerHeight*.8||b.bottom<0)return;const n=tools.findIndex(t=>t.key===e.key.toLowerCase());if(n>=0){e.preventDefault();selectTool(n)}};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[]);
  const stageRef = useRef<HTMLDivElement>(null);
  useEffect(() => {
    const stage = stageRef.current;
@@ -53,7 +90,7 @@ function Keyboard(){
  return <section ref={section} className="stack-section" id="stack"><div className="section stack-inner"><header className="section-heading"><div><h2>Inside my <em>toolkit.</em></h2></div></header><div ref={stageRef} className="keyboard-stage" onPointerMove={tiltKeyboard} onPointerLeave={event => {
    event.currentTarget.style.removeProperty('--tilt-x');
    event.currentTarget.style.removeProperty('--tilt-y');
- }}><div className="keyboard" role="group" aria-label="Interactive tools keyboard">{tools.map((t,i)=><button key={t.name} aria-label={t.name} title={t.name} className={`tool-key ${active===i?'active':''}`} aria-pressed={active===i} onPointerEnter={event => { if (event.pointerType === "mouse") setActive(i); }} onFocus={()=>setActive(i)} onClick={()=>setActive(i)} style={{'--key-color':t.color} as React.CSSProperties}><span className="key-number">{t.key.toUpperCase()}</span><img className="tool-logo" src={t.logo} alt=""/><span className="key-name">{t.name}</span></button>)}</div></div><div className="tool-detail" aria-live="polite"><span className="tool-detail-index">{tools[active].key.padStart(2,'0')} /</span><div><span className="eyebrow">{tools[active].group}</span><h3>{tools[active].name}</h3><p>{tools[active].description}</p></div></div><Contributions/></div></section>
+ }}><div className="keyboard" role="group" aria-label="Interactive tools keyboard">{tools.map((t,i)=><button key={t.name} aria-label={t.name} title={t.name} className={`tool-key ${active===i?'active':''}`} aria-pressed={active===i} onPointerEnter={event => { if (event.pointerType === "mouse") selectTool(i); }} onFocus={()=>selectTool(i)} onClick={()=>selectTool(i,true)} style={{'--key-color':t.color} as React.CSSProperties}><span className="key-number">{t.key.toUpperCase()}</span><img className="tool-logo" src={t.logo} alt=""/><span className="key-name">{t.name}</span></button>)}</div></div><div ref={detailRef} className="tool-detail" aria-live="polite"><span className="tool-detail-index">{tools[active].key.padStart(2,'0')} /</span><div><span className="eyebrow">{tools[active].group}</span><h3>{tools[active].name}</h3><p>{tools[active].description}</p></div></div><Contributions/></div></section>
 }
 function Contributions(){
  const activityUrl = github + '#js-contribution-activity';
@@ -130,6 +167,8 @@ export default function App(){
        const dest = document.querySelector(href);
        if (dest) {
          e.preventDefault();
+         if (projectId) setProjectId(null);
+         (window as any).__returnToRing?.();
          scroll.scrollTo(dest as HTMLElement, {
            offset: href === '#gallery' ? 0 : -32,
            duration: 1.2,

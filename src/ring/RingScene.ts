@@ -974,8 +974,11 @@ export class RingScene {
   private activeIndex = 0;
   private dragging = false;
   private pointerDownX = 0;
+  private pointerDownY = 0;
   private pointerLastX = 0;
   private pointerMoved = 0;
+  private touchGesture: 'undecided' | 'scroll' | 'rotate' = 'undecided';
+  private hasPointerCapture = false;
   private hoverCanvas = false;
   private hoverFront = false;
   private pointerNdcX = 0;
@@ -2050,13 +2053,23 @@ export class RingScene {
 
     this.dragging = true;
     this.pointerDownX = e.clientX;
+    this.pointerDownY = e.clientY;
     this.pointerLastX = e.clientX;
     this.pointerMoved = 0;
     this.velocity = 0;
-    try {
-      this.renderer.domElement.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic events
+    this.hasPointerCapture = false;
+
+    if (e.pointerType === 'touch') {
+      this.touchGesture = 'undecided';
+      // Do not take pointer capture immediately on touch: let vertical swipe pass to page scroll
+    } else {
+      this.touchGesture = 'rotate';
+      try {
+        this.renderer.domElement.setPointerCapture(e.pointerId);
+        this.hasPointerCapture = true;
+      } catch {
+        // Ignore synthetic events
+      }
     }
   };
 
@@ -2124,18 +2137,48 @@ export class RingScene {
     }
 
     if (this.dragging && this.mode === 'ringIdle') {
-      const dx = e.clientX - this.pointerLastX;
-      this.pointerLastX = e.clientX;
-      this.pointerMoved = Math.max(this.pointerMoved, Math.abs(e.clientX - this.pointerDownX));
-      const sensitivity = rect.width < 640 ? 0.0082 : 0.0055;
-      const deltaAngle = dx * sensitivity;
-      this.targetAngle += deltaAngle;
-      this.velocity = deltaAngle * 42;
-      if (this.hoverFront) {
-        this.hoverFront = false;
-        this.cb.onHoverFrontPanel(false, e.clientX, e.clientY);
+      // Touch gesture discrimination: distinguish vertical page swipe from deliberate horizontal rotation
+      if (e.pointerType === 'touch' && this.touchGesture === 'undecided') {
+        const dx = Math.abs(e.clientX - this.pointerDownX);
+        const dy = Math.abs(e.clientY - this.pointerDownY);
+        const distance = Math.hypot(dx, dy);
+
+        if (distance >= 8) {
+          // If vertical movement dominates, delegate completely to native page scrolling
+          if (dy > dx * 0.85) {
+            this.touchGesture = 'scroll';
+            this.dragging = false;
+            return;
+          } else {
+            // Horizontal movement dominates: deliberate ring rotation
+            this.touchGesture = 'rotate';
+            try {
+              this.renderer.domElement.setPointerCapture(e.pointerId);
+              this.hasPointerCapture = true;
+            } catch {
+              // Ignore synthetic events
+            }
+          }
+        } else {
+          // Waiting for user gesture direction
+          return;
+        }
       }
-      return;
+
+      if (this.touchGesture === 'rotate' || e.pointerType !== 'touch') {
+        const dx = e.clientX - this.pointerLastX;
+        this.pointerLastX = e.clientX;
+        this.pointerMoved = Math.max(this.pointerMoved, Math.abs(e.clientX - this.pointerDownX));
+        const sensitivity = rect.width < 640 ? 0.0082 : 0.0055;
+        const deltaAngle = dx * sensitivity;
+        this.targetAngle += deltaAngle;
+        this.velocity = deltaAngle * 42;
+        if (this.hoverFront) {
+          this.hoverFront = false;
+          this.cb.onHoverFrontPanel(false, e.clientX, e.clientY);
+        }
+        return;
+      }
     }
 
     if (this.mode === 'ringIdle' && e.pointerType === 'mouse') {
@@ -2153,19 +2196,26 @@ export class RingScene {
   };
 
   private onPointerUp = (e: PointerEvent) => {
-    if (!this.dragging) return;
+    const wasDragging = this.dragging;
+    const gesture = this.touchGesture;
     this.dragging = false;
-    try {
-      if (this.renderer.domElement.hasPointerCapture(e.pointerId)) {
-        this.renderer.domElement.releasePointerCapture(e.pointerId);
+    this.touchGesture = 'undecided';
+
+    if (this.hasPointerCapture) {
+      try {
+        if (this.renderer.domElement.hasPointerCapture(e.pointerId)) {
+          this.renderer.domElement.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore synthetic events
       }
-    } catch {
-      // Ignore synthetic events
+      this.hasPointerCapture = false;
     }
 
     if (this.mode !== 'ringIdle') return;
+    if (gesture === 'scroll') return;
 
-    if (this.pointerMoved < 8) {
+    if (this.pointerMoved < 8 && wasDragging) {
       const rect = this.renderer.domElement.getBoundingClientRect();
       const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       const ny = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
@@ -2175,7 +2225,7 @@ export class RingScene {
         const hitIdx = hits[0].object.userData.categoryIndex as number;
         this.cb.onCategoryOpenRequest(hitIdx);
       }
-    } else {
+    } else if (this.pointerMoved >= 8) {
       if (!this.motionEnabled) {
         this.targetAngle = -this.activeIndex * SPAN;
         this.stepCategory(e.clientX < this.pointerDownX ? 1 : -1);
@@ -2190,7 +2240,9 @@ export class RingScene {
 
   private onPointerCancel = () => {
     this.dragging = false;
+    this.touchGesture = 'undecided';
     this.velocity = 0;
+    this.hasPointerCapture = false;
   };
 
   private tick = (now: number) => {

@@ -434,6 +434,7 @@ export function About() {
     const pins = Array.from(root.querySelectorAll('.journey-pin'));
     function connectPins() {
       const bounds = root!.getBoundingClientRect();
+      if (bounds.width === 0 || bounds.height === 0) return;
       const points = pins.map(pin => {
         const box = pin.getBoundingClientRect();
         return { x: box.left + box.width / 2 - bounds.left, y: box.top + box.height / 2 - bounds.top };
@@ -449,8 +450,22 @@ export function About() {
     const observer = new ResizeObserver(connectPins);
     observer.observe(root);
     root.querySelectorAll('li, figure').forEach(element => observer.observe(element));
+
+    window.addEventListener('resize', connectPins);
+    window.addEventListener('orientationchange', connectPins);
+
+    const imgs = root.querySelectorAll('img');
+    imgs.forEach(img => {
+      if (img.complete) return;
+      img.addEventListener('load', connectPins, { once: true });
+    });
+
     connectPins();
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', connectPins);
+      window.removeEventListener('orientationchange', connectPins);
+    };
   }, []);
   return (
     <section className="practice-band practice-about" id="about" aria-labelledby="about-title">

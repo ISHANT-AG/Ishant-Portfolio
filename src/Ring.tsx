@@ -264,6 +264,14 @@ export default function Ring({
         else section.scrollIntoView({ behavior: 'instant', block: 'start' });
       }
 
+      try {
+        if (!history.state?.ringCategory) {
+          history.pushState({ ringCategory: targetIdx }, '', '#gallery');
+        }
+      } catch {
+        // Ignore iframe / sandboxed history errors
+      }
+
       if (webglFallback || !sceneRef.current) {
         setGalleryState('categoryGallery');
         applyTitleProgress(0);
@@ -277,13 +285,6 @@ export default function Ring({
   );
 
   openCategoryRef.current = handleOpenCategory;
-
-  useEffect(() => {
-    (window as any).__openCategory = (idx: number) => handleOpenCategory(idx);
-    return () => {
-      delete (window as any).__openCategory;
-    };
-  }, [handleOpenCategory]);
 
   const handleReturnToRing = useCallback(() => {
     const curState = stateRef.current;
@@ -310,6 +311,15 @@ export default function Ring({
     sceneRef.current.returnToRing();
   }, [applyTitleProgress, webglFallback]);
 
+  useEffect(() => {
+    (window as any).__openCategory = (idx: number) => handleOpenCategory(idx);
+    (window as any).__returnToRing = () => handleReturnToRing();
+    return () => {
+      delete (window as any).__openCategory;
+      delete (window as any).__returnToRing;
+    };
+  }, [handleOpenCategory, handleReturnToRing]);
+
   const handleOpenZoom = useCallback((index: number) => {
     zoomFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setActiveItemIdx(index);
@@ -317,7 +327,12 @@ export default function Ring({
     setCursorMode('none');
     setGalleryState('itemZoom');
     sceneRef.current?.setModeExternal('itemZoom');
-  }, []);
+    try {
+      history.pushState({ ringZoom: index, category: activeCategoryIdx }, '', '#gallery-zoom');
+    } catch {
+      // Ignore
+    }
+  }, [activeCategoryIdx]);
 
   const handleCloseZoom = useCallback(() => {
     setZoomedItemIdx(null);
@@ -458,19 +473,38 @@ export default function Ring({
     }
 
     sceneRef.current = scene;
+    (window as any).__ringScene = scene;
     return () => {
+      delete (window as any).__ringScene;
       scene.dispose();
       sceneRef.current = null;
     };
   }, [applyContinuousStep, applyPointerParallax, applyTitleProgress, updateCursorPosition]);
 
-  // Lock body scroll ONLY while an active category or zoom overlay is open
+  // Handle browser Back / forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      const cur = stateRef.current;
+      if (cur === 'itemZoom') {
+        handleCloseZoom();
+      } else if (cur === 'categoryGallery' || cur === 'categoryTransition') {
+        handleReturnToRing();
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [handleCloseZoom, handleReturnToRing]);
+
+  // Lock body scroll and pause Lenis while an active category or zoom overlay is open
   useEffect(() => {
     if (!isExpanded) return;
+    const lenis = (window as any).__lenis;
+    lenis?.stop();
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prevOverflow;
+      lenis?.start();
     };
   }, [isExpanded]);
 
